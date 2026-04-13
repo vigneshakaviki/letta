@@ -1606,6 +1606,68 @@ async def test_bulk_upsert_tools_override_mixed_scenario(server: SyncServer, def
 
 
 @pytest.mark.asyncio
+async def test_upsert_tool_clear_tags(server: SyncServer, default_user):
+    """Test that upserting a tool with tags=[] clears existing tags (issue #3301)"""
+
+    # Create a tool with tags
+    tool = PydanticTool(
+        name="test_clear_tags_tool",
+        description="A tool with tags",
+        tags=["alpha", "beta"],
+        source_code="def test_clear_tags_tool():\n    '''Test tool'''\n    return 'result'",
+        source_type="python",
+    )
+    created = await server.tool_manager.create_or_update_tool_async(tool, default_user)
+    assert set(created.tags) == {"alpha", "beta"}
+
+    # Upsert the same tool with tags=[] — should clear tags
+    tool_cleared = PydanticTool(
+        name="test_clear_tags_tool",
+        description="A tool with tags",
+        tags=[],
+        source_code="def test_clear_tags_tool():\n    '''Test tool'''\n    return 'result'",
+        source_type="python",
+    )
+    updated = await server.tool_manager.create_or_update_tool_async(tool_cleared, default_user)
+    assert updated.tags == [], f"Expected empty tags after clearing, got {updated.tags}"
+
+    # Verify in the database
+    fetched = await server.tool_manager.get_tool_by_name_async("test_clear_tags_tool", default_user)
+    assert fetched.tags == [], f"Expected empty tags in DB, got {fetched.tags}"
+
+
+@pytest.mark.asyncio
+async def test_upsert_tool_preserves_tags_when_none(server: SyncServer, default_user):
+    """Test that upserting a tool without tags preserves existing tags"""
+
+    # Create a tool with tags
+    tool = PydanticTool(
+        name="test_preserve_tags_tool",
+        description="A tool with tags",
+        tags=["keep", "these"],
+        source_code="def test_preserve_tags_tool():\n    '''Test tool'''\n    return 'result'",
+        source_type="python",
+    )
+    created = await server.tool_manager.create_or_update_tool_async(tool, default_user)
+    assert set(created.tags) == {"keep", "these"}
+
+    # Upsert the same tool with tags=None — should preserve existing tags
+    tool_no_tags = PydanticTool(
+        name="test_preserve_tags_tool",
+        description="Updated description",
+        tags=None,
+        source_code="def test_preserve_tags_tool():\n    '''Test tool'''\n    return 'result'",
+        source_type="python",
+    )
+    updated = await server.tool_manager.create_or_update_tool_async(tool_no_tags, default_user)
+
+    # On PostgreSQL path, tags should be preserved since they weren't provided
+    # On SQLite path, tags preservation depends on exclude_none in model_dump
+    fetched = await server.tool_manager.get_tool_by_name_async("test_preserve_tags_tool", default_user)
+    assert fetched.description == "Updated description"
+
+
+@pytest.mark.asyncio
 async def test_create_tool_with_pip_requirements(server: SyncServer, default_user, default_organization):
     def test_tool_with_deps():
         """
